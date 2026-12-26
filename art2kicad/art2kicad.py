@@ -448,12 +448,65 @@ PCB_HEADER = """(kicad_pcb
 \t)
 """
 
-SETUP_BLOCK = """\t(setup
-\t\t(pad_to_mask_clearance 0)
-\t\t(allow_soldermask_bridges_in_footprints no)
-\t\t(tenting (front yes) (back yes))
-\t)
-"""
+# KiCad's stackup colour names (board setup -> physical stackup; the 3D viewer and
+# renderers such as KiLeidoscope's "Realistic" mode read the colour from here).
+STACKUP_MASK_COLORS = {
+    "green": "Green", "light green": "Light Green", "saturated green": "Saturated Green",
+    "red": "Red", "light red": "Light Red", "red/orange": "Red/Orange", "blue": "Blue",
+    "light blue 1": "Light Blue 1", "light blue 2": "Light Blue 2",
+    "green/blue": "Green/Blue", "black": "Black", "white": "White", "purple": "Purple",
+    "light purple": "Light Purple", "yellow": "Yellow",
+}
+STACKUP_SILK_COLORS = {
+    "green": "Green", "red": "Red", "blue": "Blue", "black": "Black", "white": "White",
+    "purple": "Purple", "yellow": "Yellow",
+}
+# friendly name -> KiCad's standard copper finish name (stackup_predefined_prms.cpp)
+STACKUP_FINISHES = {
+    "hasl": "HAL SnPb", "hasl-lf": "HAL lead-free", "enig": "ENIG", "enepig": "ENEPIG",
+    "hard-gold": "Hard gold", "immersion-silver": "Immersion silver",
+    "immersion-tin": "Immersion tin", "osp": "OSP", "none": "None",
+}
+
+
+def stackup_block(mask_color: str, silk_color: str, finish: str) -> str:
+    """KiCad `(stackup ...)` block for a 2-layer FR4 board (1.6 mm) with the given
+    solder mask / silkscreen colour names and copper finish."""
+    mask = STACKUP_MASK_COLORS.get(mask_color.strip().lower().replace("_", " ").replace("-", " "))
+    silk = STACKUP_SILK_COLORS.get(silk_color.strip().lower().replace("_", " ").replace("-", " "))
+    fin = STACKUP_FINISHES.get(finish.strip().lower())
+    if fin is None:
+        raise ValueError(f"unknown finish {finish!r}; choose from {', '.join(STACKUP_FINISHES)}")
+    mask_attr = f' (color "{mask}")' if mask else ""
+    silk_attr = f' (color "{silk}")' if silk else ""
+    return (
+        "\t\t(stackup\n"
+        f'\t\t\t(layer "F.SilkS" (type "Top Silk Screen"){silk_attr})\n'
+        '\t\t\t(layer "F.Paste" (type "Top Solder Paste"))\n'
+        f'\t\t\t(layer "F.Mask" (type "Top Solder Mask"){mask_attr} (thickness 0.01))\n'
+        '\t\t\t(layer "F.Cu" (type "copper") (thickness 0.035))\n'
+        '\t\t\t(layer "dielectric 1" (type "core") (thickness 1.51) (material "FR4") (epsilon_r 4.5) (loss_tangent 0.02))\n'
+        '\t\t\t(layer "B.Cu" (type "copper") (thickness 0.035))\n'
+        f'\t\t\t(layer "B.Mask" (type "Bottom Solder Mask"){mask_attr} (thickness 0.01))\n'
+        '\t\t\t(layer "B.Paste" (type "Bottom Solder Paste"))\n'
+        f'\t\t\t(layer "B.SilkS" (type "Bottom Silk Screen"){silk_attr})\n'
+        f'\t\t\t(copper_finish "{fin}")\n'
+        '\t\t\t(dielectric_constraints no)\n'
+        '\t\t)\n'
+    )
+
+
+def setup_block(mask_color: str = "black", silk_color: str = "white", finish: str = "hasl",
+                stackup: bool = True) -> str:
+    body = (
+        "\t(setup\n"
+        "\t\t(pad_to_mask_clearance 0)\n"
+        "\t\t(allow_soldermask_bridges_in_footprints no)\n"
+        "\t\t(tenting (front yes) (back yes))\n"
+    )
+    if stackup:
+        body += stackup_block(mask_color, silk_color, finish)
+    return body + "\t)\n"
 
 
 def render_appearance(
@@ -555,11 +608,12 @@ def build_pcb(
     board_h: float,
     edge_offset: float,
     graphics: list[str],
+    setup: str | None = None,
 ) -> str:
     sch_uuid = deterministic_uuid(f"{name}-sch")
     parts = [PCB_HEADER.format(title=title, date=date, license=license_str, source=source)]
     parts.append(LAYERS_BLOCK)
-    parts.append(SETUP_BLOCK)
+    parts.append(setup if setup is not None else setup_block())
     parts.append('\t(net 0 "")')
     # board outline = outer rectangle (0,0)-(board_w, board_h).
     # Artwork is mapped to the inner region, so copper clears the edge.
@@ -722,8 +776,15 @@ def main(argv=None) -> int:
     ap.add_argument("--silk-edge-turd", type=int, default=20,
                    help="edges mode: potrace turdsize for silk (breaks up connected "
                         "edge networks; default 20, higher=fewer/simpler polygons)")
-    ap.add_argument("--silk-color", default="white", help="(render only) silkscreen color")
-    ap.add_argument("--mask-color", default="black", help="(render only) solder mask color")
+    ap.add_argument("--silk-color", default="white",
+                    help="silkscreen color: synthetic render + KiCad stackup color name (default white)")
+    ap.add_argument("--mask-color", default="black",
+                    help="solder mask color: synthetic render + KiCad stackup color name (default black)")
+    ap.add_argument("--finish", default="hasl",
+                    choices=list(STACKUP_FINISHES), type=str.lower,
+                    help="copper finish written to the KiCad stackup (default hasl = HAL SnPb)")
+    ap.add_argument("--no-stackup", action="store_true",
+                    help="omit the KiCad physical stackup block (no mask/silk/finish colours)")
     ap.add_argument("--copper-color", default="#b87333", help="(render only) exposed copper color")
     ap.add_argument("--fr4-color", default="#d9c89a", help="(render only) exposed FR4 color")
 
@@ -912,8 +973,10 @@ def main(argv=None) -> int:
         justify="left bottom"))
 
     # ---- build & write project ----
+    setup = setup_block(args.mask_color, args.silk_color, args.finish,
+                        stackup=not args.no_stackup)
     pcb_text = build_pcb(name, args.title or name, date, args.license, args.source,
-                         board_w, board_h, args.edge_offset, graphics)
+                         board_w, board_h, args.edge_offset, graphics, setup=setup)
     write_project(out_dir, name, pcb_text, args.title or name, date,
                   args.license, args.source)
     print(f"  wrote {out_dir}/{name}.kicad_pro/.kicad_sch/.kicad_pcb")

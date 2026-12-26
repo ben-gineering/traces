@@ -86,6 +86,10 @@ Outputs (in `<out-dir>/<name>/`):
 | `--height` | *(auto)* | override height in mm |
 | `--t1` / `--t2` | *(auto)* | luminance thresholds 0–255 (dark→bg, mid→copper, light→fr4) |
 | `--p1` / `--p2` | 35 / 72 | percentiles for auto thresholds |
+| `--mask-color` | `black` | solder mask colour: synthetic render + KiCad stackup `F.Mask`/`B.Mask` colour name |
+| `--silk-color` | `white` | silkscreen colour: synthetic render + KiCad stackup `F.SilkS`/`B.SilkS` colour name |
+| `--finish` | `hasl` | copper finish in the stackup: `hasl` (HAL SnPb), `hasl-lf`, `enig`, `enepig`, `hard-gold`, `immersion-silver`, `immersion-tin`, `osp`, `none` |
+| `--no-stackup` | off | omit the physical stackup block (no colours/finish written) |
 | `--invert` | off | invert luminance first (use for negatives) |
 | `--silk` | `edges` | `none` / `edges` (Sobel edge ribbons, default) / `outline` (lit-region outlines) / `contour` (per-band) |
 | `--silk-width` | 0.15 | silkscreen stroke/ribbon width in mm |
@@ -125,6 +129,22 @@ Recommended finish for art boards: **black solder mask + ENIG + white silk**.
 * gold ENIG on exposed copper = the mid tone (metal)
 * tan FR4 through mask openings = the lightest tone
 * white silk edge ribbons = crisp structural detail from the source image
+
+## Stackup block (3D viewers and renderers)
+
+Every generated `.kicad_pcb` carries a 2-layer FR4 `(stackup ...)` block in
+`(setup ...)` with the solder mask colour, silkscreen colour and copper finish
+from `--mask-color`, `--silk-color`, `--finish`. KiCad's 3D viewer and
+KiLeidoscope's "Realistic" mode read colours and finish from there, so the board
+records how it is actually made (e.g. `--mask-color blue --finish hasl` for
+GW-BLU, `--mask-color purple` for CP, `--finish hasl-lf` for SN-L).
+
+Mask colour names: Green, Light Green, Saturated Green, Red, Light Red,
+Red/Orange, Blue, Light Blue 1/2, Green/Blue, Black, White, Purple,
+Light Purple, Yellow. Silk: Green, Red, Blue, Black, White, Purple, Yellow.
+Unknown colour names are left out of the stackup (no colour override).
+`--no-stackup` omits the block entirely. See `pcb-blender-renders` skill for
+the Blender render command.
 
 ## Licensing notes
 
