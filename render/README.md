@@ -14,10 +14,12 @@ studio softboxes and "Realistic" materials driven by the board's stackup.
   silk colour and copper finish live in the board's `(stackup ...)` block and
   drive the materials. `--no-stackup` gives KiCad default green/gold.
 
-## 1. Studio template (cameras, background, render size)
+## 1. Studio template (cameras, background, colour management)
 
-`studio_template.py` writes `kileidoscope-studio.json` beside the board — the same
-file the KiCad Studio column saves, so it can also be edited/exported there:
+`studio_template.py` loads the board once and writes two files beside it:
+`kileidoscope-studio.json` (the cameras/background/render setup the KiCad Studio
+column also saves) and `kileidoscope-studio.blend` (the same scene, plus colour
+management — the JSON has no field for that). **Render from the `.blend`.**
 
 ```bash
 scp render/studio_template.py workbench:renderlab/
@@ -33,27 +35,40 @@ Cameras put in the board frame (so they survive re-generation and board size):
 | `top` | orthographic | — | straight down, KiCad Y up |
 | `macro` | perspective | 85 mm | detail crop 55 % of board width, 18° elevation, DOF off (sharp); focus_distance + f-stop stored for re-enabling |
 
-Studio look: dark charcoal gradient background (bottom 0.012/0.013/0.016 →
-top 0.070/0.078/0.092), `studio` reflection environment (neutral metal), softbox
-light power default (0.1 W), solder paste off. Render: Cycles, 1600×1200, 64 spp.
-Re-run the script after changing cameras — it rewrites the JSON.
+Output 1600×1600 (1:1), Cycles 64 spp. Studio look: dark charcoal gradient
+(bottom 0.006/0.0065/0.008 → top 0.035/0.039/0.047 linear), `studio` reflection
+environment (neutral metal), softbox light power default 0.1 W, solder paste off.
+
+**Colour management (saved in the .blend):** view transform `AgX`, look
+`AgX - Medium High Contrast`, exposure `-0.5` stops.
+
+- Blender's default is AgX / look None / exposure 0 — that is what made the first
+  renders too bright (board midtones 0.53 sRGB, background 0.30).
+- `Khronos PBR Neutral` (the "product photography" view transform) keeps colours
+  truer but has a hard shoulder: it clips the white solder mask — 22 % of the top
+  view at 1.0 even at −0.8 EV. AgX rolls highlights off; use it.
+- At −0.5 EV: board midtones ≈ 0.45 sRGB, p95 ≈ 0.7 (hero) / 0.96 (top), clipped
+  < 0.05 %, background ≈ 0.11–0.14 sRGB.
+
+Re-run the script after changing cameras or look — it rewrites both files.
 
 ## 2. Render
 
 ```bash
 ssh workbench 'blender --background --python-exit-code 5 \
   --python ~/.local/share/kicad/10.0/plugins/com.github.nvrooijen.kileidoscope/blender_addon/start.py \
-  -- --studio ~/renderlab/out2/gw/gw.kicad_pcb'
+  -- --studio ~/renderlab/out2/gw/kileidoscope-studio.blend'
 ```
 
-Writes `renders/<camera>.png` beside the board. Options override the JSON:
+Writes `renders/<camera>.png` beside the board. Options override the scene:
 `--camera NAME` (only this camera), `--samples N`, `--resolution WxH`,
 `--engine cycles`, `--transparent`, `--solder on|off`, `--components on|off`,
 `--output FOLDER`. Exit codes: 0 ok, 1 no camera, 2 bad option, 3 board unreadable,
-4 render failed.
+4 render failed. Rendering the `.kicad_pcb` instead of the `.blend` still works
+(cameras come from the JSON) but loses the exposure/look settings.
 
-Workbench is CPU-only: 1000×750 @ 24 spp ≈ 50 s/camera; 1600×1200 @ 64 spp ≈
-5 min/camera; a full 3-camera run ≈ 15 min. Run it in the background.
+Workbench is CPU-only: 1600×1600 @ 64 spp ≈ 4–5 min/camera; a full 3-camera run
+≈ 13 min. Run it in the background.
 
 ## Per-SKU `art2kicad` flags (shop data)
 
